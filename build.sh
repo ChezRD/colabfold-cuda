@@ -65,6 +65,19 @@ done
 # gives other machine code on another machine
 nvccsplit=1
 command -v g++ >/dev/null || { echo "g++ not found: install a C++17 compiler (g++ 9 or newer)" >&2; exit 1; }
+missing_nvcc() {
+  echo "nvcc not found: install the CUDA toolkit (12.x or 13.x, with cuBLAS) and put its bin/ on PATH" >&2
+  exit 1
+}
+# Name a missing nvcc before the host compilers start, when a requested port has no binary yet (#520): a fresh
+# machine otherwise spent minutes building the featurisers first. A port already built may still be up to date and
+# need no nvcc; its stamp is checked below, as before.
+if [ -z "$nvcc_bin" ]; then
+  for port in "${ports[@]}"; do
+    [ "$port" = featurise ] && continue
+    { [ -x "$here/cf-$port" ] && [ -s "$here/cf-$port.arch" ]; } || missing_nvcc
+  done
+fi
 # (beside the script, not in /tmp: under fixed names there, a log left by one user of a shared machine could not be
 # written by the next, and two checkouts building at once shared one log)
 marker="$here/build.pid" log="$here/build.log"
@@ -164,8 +177,7 @@ for port in "${ports[@]}"; do
     link=("$here/cpp/rfd4p/featurise/featurise.o"); linkstamp="$rfbin.stamp"; linkwant="$rfstamp"; }
   stamp="$arch split$nvccsplit $rpath_dir ${cupti[*]} ${defines[*]+${defines[*]}} $(cat "$here/$port"/src/*.cu* "${extra[@]}" "$here"/ef2/src/*.inc "$here"/af3/src/*.cuh "$here"/cpp/*.h "$here"/cpp/af3/src/*.cuh "$here"/cpp/bioemu2/src/*.h "$here"/plm/*.cuh "$here"/cpp/featurise/*.h "$here"/cpp/featurise/*.inc "$here"/cpp/featurise/*.cpp | sha256sum | cut -c1-16)"
   if [ -x "$out" ] && [ "$(cat "$out.arch" 2>/dev/null)" = "$stamp" ]; then ready+=("./cf-$port"); continue; fi
-  if [ -z "$nvcc_bin" ]; then for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done
-    echo "nvcc not found: install the CUDA toolkit (12.x or 13.x, with cuBLAS) and put its bin/ on PATH" >&2; exit 1; fi
+  if [ -z "$nvcc_bin" ]; then for pid in ${pids[@]+"${pids[@]}"}; do wait "$pid"; done; missing_nvcc; fi
   building+=("./cf-$port")
   # (-O1: nvcc's -O is the HOST code's level - the device code is optimised either way, its SASS byte-identical
   # - and host -O3 was 40% of AF3's compile for no measurable run time; -O0 costs a fold 7%)
