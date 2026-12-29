@@ -701,10 +701,13 @@ inline void confidenceTm(ConfidenceOut& out, const std::vector<float>& term, std
   const float* seq = hostSeqMask(seqMask, n, seqBuf);
   const int* asym = M.i("batch.asymId");
   const std::vector<char> frame = tokenFrameMask(n);
+  // (RoseTTAFold3 anchors on every token: foundry's compute_ptm takes the max over all rows, frames or not -
+  // metrics/predicted_error.py; colabfold-jax #81)
+  const bool everyAnchor = rf3Scores();
   auto reduce = [&](bool interOnly) {
     double best = -1e30; bool any = false;
     for (int i = 0; i < n; ++i) {
-      if (!frame[i]) continue;
+      if (!frame[i] && !everyAnchor) continue;
       double tot = 0; int cnt = 0;
       for (int j = 0; j < n; ++j) {
         if (!(seq[i] > 0 && seq[j] > 0) || (interOnly && asym[i] == asym[j])) continue;
