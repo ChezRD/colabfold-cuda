@@ -1730,7 +1730,7 @@ inline float* esmEmbeddings(int tokens, int& E, const std::string& plmOut) {
   return out;
 }
 inline float* buildTargetFeat(const std::string& plmOut = {}) {
-  resetBoltz2CyclicPeriod();
+  resetTokenCyclicPeriod();
   int tokens = (int)M.meta("batch.tokens");
   if (M.flag("trunk.dialect.chaiTokenEmbedding")) {
     // s_cat = [pooled atoms (384) | token features (384)]; the trunk's target_feat = s_cat W_trunk and the
@@ -1774,7 +1774,7 @@ inline float* buildTargetFeat(const std::string& plmOut = {}) {
     int C = 384;
     float* tf = scratch<float>("targetFeat", (size_t)tokens * C);
     CK(cudaMemcpyAsync(tf, e.tokenAct, (size_t)tokens * C * 4, cudaMemcpyDeviceToDevice, STREAM));
-    const float* cyc = boltz2CyclicPeriod();
+    const float* cyc = tokenCyclicPeriod();
     const float* wCyc = nullptr;
     if (cyc && hasW(S + "cyclic")) {
       if (lenW(S + "cyclic") != (size_t)C) {

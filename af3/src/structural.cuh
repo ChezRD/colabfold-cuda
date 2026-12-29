@@ -31,6 +31,7 @@ inline void swapBatch() {
     else std::swap(M.index[a], M.index[b]);
     for (auto* key : {&a, &b}) { WF.erase(*key); WH.erase(*key); WLEN.erase(*key); IDEV.erase(*key); }
   }
+  resetTokenCyclicPeriod();     // (the cyclic periods are the other batch's tokens' now)
 }
 
 // a structural-stage seam against oracle.structural.stages.<name>, whose token axis the reference

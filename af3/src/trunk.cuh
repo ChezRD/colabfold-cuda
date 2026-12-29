@@ -223,7 +223,7 @@ __global__ void chaiRelativeEncodingK(const int* __restrict__ residueIndex, cons
                                       const int* __restrict__ symId, const float* __restrict__ Wpos,
                                       const float* __restrict__ bias, const float* __restrict__ ce,
                                       const float* __restrict__ bond, const float* __restrict__ Wbond,
-                                      float* __restrict__ pair, int n, int C) {
+                                      float* __restrict__ pair, int n, int C, const float* __restrict__ cyclicPeriod = nullptr) {
   auto clip = [](int v) { return v < 0 ? 0 : (v > 65 ? 65 : v); };
   if ((C & 3) == 0) {
     size_t c4 = (size_t)(C >> 2), t4 = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
@@ -232,7 +232,9 @@ __global__ void chaiRelativeEncodingK(const int* __restrict__ residueIndex, cons
     int ai = __ldg(asymId + i), aj = __ldg(asymId + j);
     int ri = __ldg(residueIndex + i), rj = __ldg(residueIndex + j);
     bool sameChain = ai == aj;
-    int rss = sameChain ? clip(ri - rj + 33) : 66;
+    int dRes = ri - rj;
+    if (sameChain && cyclicPeriod) dRes = wrapBoltz2Cyclic(dRes, cyclicPeriod[j]);     // (a cyclic chain's ring)
+    int rss = sameChain ? clip(dRes + 33) : 66;
     int rts = sameChain && ri == rj ? clip(__ldg(tokenIndex + i) - __ldg(tokenIndex + j) + 32) : 66;
     float4 b4 = __ldg(reinterpret_cast<const float4*>(bias + c));
     float4 w0 = __ldg(reinterpret_cast<const float4*>(Wpos + (size_t)rss * C + c));
@@ -259,7 +261,9 @@ __global__ void chaiRelativeEncodingK(const int* __restrict__ residueIndex, cons
   if (t >= (size_t)n * n * C) return;
   int c = (int)(t % C); size_t ij = t / C; int i = (int)(ij / n), j = (int)(ij % n);
   bool sameChain = asymId[i] == asymId[j];
-  int rss = sameChain ? clip(residueIndex[i] - residueIndex[j] + 33) : 66;
+  int dRes = residueIndex[i] - residueIndex[j];
+  if (sameChain && cyclicPeriod) dRes = wrapBoltz2Cyclic(dRes, cyclicPeriod[j]);
+  int rss = sameChain ? clip(dRes + 33) : 66;
   int rts = sameChain && residueIndex[i] == residueIndex[j] ? clip(tokenIndex[i] - tokenIndex[j] + 32) : 66;
   float v = bias[c] + Wpos[(size_t)rss * C + c] + Wpos[(size_t)(67 + rts) * C + c];
   if (ce) {
@@ -964,7 +968,7 @@ void embed(Trunk& t, const std::function<void(const char*, const float*, size_t)
       Idev("batch.features.symId"), W(E + "positionActivations"), W(E + "positionActivationsBias"),
       hasW(E + "chaiChainEntity") ? W(E + "chaiChainEntity") : nullptr,
       M.has("batch.declaredBondMatrix") ? Fdev("batch.declaredBondMatrix") ? Fdev("batch.declaredBondMatrix") : nullptr : nullptr,
-      hasW(E + "chaiBondTrunk") ? W(E + "chaiBondTrunk") : nullptr, t.pair, n, C));
+      hasW(E + "chaiBondTrunk") ? W(E + "chaiBondTrunk") : nullptr, t.pair, n, C, tokenCyclicPeriod()));
     // ...and a job's pocket and contact constraints, through the trunk half of chai's restraint columns
     ConstraintTable ct = chai1ConstraintTable("chai.trunk", E + "chaiRestraintTrunk", 0, C);
     WITH_PT(t.p16, addConstraintTable<PT>(t.pair, ct, 0, pairs, C));
@@ -1047,7 +1051,7 @@ void embed(Trunk& t, const std::function<void(const char*, const float*, size_t)
   else WITH_PT(t.p16, relativeEncodingK<PT><<<blocks((C & 3) == 0 ? (hp * (C >> 2)) : (hp * C)), 256, 0, STREAM>>>(
     Idev("batch.features.residueIndex"), Idev("batch.features.tokenIndex"), Idev("batch.features.asymId"),
     Idev("batch.features.entityId"), Idev("batch.features.symId"), W(E + "positionActivations"),
-    base, n, C, 32, 2, hf * C, (hf + hp) * C, M.flag("trunk.dialect.relposSameResidue"), boltz2CyclicPeriod()));
+    base, n, C, 32, 2, hf * C, (hf + hp) * C, M.flag("trunk.dialect.relposSameResidue"), tokenCyclicPeriod()));
   if (M.has("batch.bondMatrix")) {
     // bond_embedding: bias-free, one input column (the token-pair contact); zero for a polymer
     // without links

@@ -16,6 +16,7 @@ struct Host {
   int T, A, S, NT, FA, FT;
   std::vector<int> tokMask, resIdx, chain, entity, sym, tokIdx, atomTok, atomMask, space, atomSlot, rep, refMask, isPoly;
   std::vector<int> msaTok, msaDel, tRt;
+  std::vector<int> cyc;      // each token's cyclic chain period (ofold.cyclic_period); empty with no cyclic chain
   std::vector<float> atomFeat, pos, tokFeat, charge, bonds, tDist, tPb, tUv, tFr;
 };
 inline std::vector<int> ints(const std::string& k, size_t n) {
@@ -34,6 +35,7 @@ inline Host readInput() {
   const size_t T = h.T, A = h.A;
   const std::string F = "ofold.";
   h.tokMask = ints(F + "token_mask", T); h.resIdx = ints(F + "residue_index", T); h.chain = ints(F + "chain_index", T);
+  if (M.has(F + "cyclic_period")) h.cyc = ints(F + "cyclic_period", T);
   h.entity = ints(F + "entity_index", T); h.sym = ints(F + "symmetry_index", T); h.tokIdx = ints(F + "token_index", T);
   h.atomFeat = floats(F + "atom_features", A * h.FA); h.atomTok = ints(F + "atom_to_token", A);
   h.atomMask = ints(F + "atom_mask", A); h.pos = floats(F + "reference_positions", A * 3);
@@ -150,7 +152,11 @@ inline Ctx buildCtx(const Host& h, std::vector<void*>& owned) {
   for (int i = 0; i < T; ++i) for (int j = 0; j < T; ++j) {
     const size_t q = (size_t)i * T + j;
     const bool sc = h.chain[i] == h.chain[j], sr = h.resIdx[i] == h.resIdx[j], se = h.entity[i] == h.entity[j];
-    const int r = std::clamp(h.resIdx[i] - h.resIdx[j] + 32, 0, 64), tt = std::clamp(h.tokIdx[i] - h.tokIdx[j] + 32, 0, 64);
+    // a cyclic chain's residue offset wraps at its period, as colabfold-jax ofold.relative_buckets wraps it:
+    // d - p * round(d / p) in float32, round half to even (nearbyintf), p of token j
+    int d = h.resIdx[i] - h.resIdx[j];
+    if (!h.cyc.empty() && h.cyc[j] > 0) { const float p = (float)h.cyc[j]; d = (int)((float)d - p * std::nearbyintf((float)d / p)); }
+    const int r = std::clamp(d + 32, 0, 64), tt = std::clamp(h.tokIdx[i] - h.tokIdx[j] + 32, 0, 64);
     const int cc = std::clamp(h.sym[i] - h.sym[j] + 2, 0, 4);
     bk[q] = sc ? r : 65; bk[P + q] = sc && sr ? tt : 65; bk[2 * P + q] = se ? 1 : 0; bk[3 * P + q] = se ? cc : 5;
   }

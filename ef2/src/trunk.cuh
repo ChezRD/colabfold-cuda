@@ -14,7 +14,8 @@
 
 // relative position bins (residue 66, token 66, same entity 1, chain 6 = 139), one-hot rows summed;
 // computed where it is read (z_init, the diffusion's conditioning, the confidence head), never stored
-struct RelIdx { const int *ri, *asym, *sym, *ent, *ti; const float* Wt; };
+// (cyc: each token's cyclic chain period, the featuriser's cyclic_period - null for a job with no cyclic chain)
+struct RelIdx { const int *ri, *asym, *sym, *ent, *ti; const float* Wt; const int* cyc = nullptr; };
 // token_bonds as each row's bonded columns: the input's [T, T] is nearly all zeros and stays on the host (Model::hostOnly)
 // - 1.1 GB a GPU at 16,549 tokens. Built per fold (buildBonds), read through bondAt
 struct Bonds { const int* start; const int* col; const float* val; };
@@ -38,13 +39,23 @@ inline void buildBonds(int T) {
   BONDS = { start, col, val };
 }
 inline RelIdx relIdx() {
-  return {Idev("residue_index"), Idev("asym_id"), Idev("sym_id"), Idev("entity_id"), Idev("token_index"), F("featuriser/relPos")};
+  return {Idev("residue_index"), Idev("asym_id"), Idev("sym_id"), Idev("entity_id"), Idev("token_index"), F("featuriser/relPos"),
+          M.has("cyclic_period") ? Idev("cyclic_period") : nullptr};
+}
+// a head-to-tail cyclic chain's residue offset, wrapped at its period (colabfold-jax featurization.create_relative_encoding:
+// d - p * round(d / p) in float32, round half to even, p of token j)
+__device__ __forceinline__ int wrapCyclic(int d, int p) {
+  if (p <= 0) return d;
+  const float q = __fdiv_rn((float)d, (float)p);
+  return (int)((float)d - (float)p * rintf(q));
 }
 __device__ __forceinline__ float relPosAt(const RelIdx& r, int i, int j, int c, int C) {
   const int rb = 32, cb = 2;
   auto clip = [](int v, int hi) { return v < 0 ? 0 : v > hi ? hi : v; };
   bool sameChain = r.asym[i] == r.asym[j], sameRes = r.ri[i] == r.ri[j];
-  int b0 = sameChain ? clip(r.ri[i] - r.ri[j] + rb, 2 * rb) : 2 * rb + 1;
+  int dRes = r.ri[i] - r.ri[j];
+  if (r.cyc && sameChain) dRes = wrapCyclic(dRes, r.cyc[j]);
+  int b0 = sameChain ? clip(dRes + rb, 2 * rb) : 2 * rb + 1;
   int b1 = sameChain && sameRes ? clip(r.ti[i] - r.ti[j] + rb, 2 * rb) : 2 * rb + 1;
   int b3 = sameChain ? 2 * cb + 1 : clip(r.sym[i] - r.sym[j] + cb, 2 * cb);
   const int w = 2 * rb + 2;

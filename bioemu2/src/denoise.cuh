@@ -102,7 +102,7 @@ pairCondInitLnK(const float* __restrict__ zTrunk, RelTables w,
   const int rmax = 32, smax = 2;
   auto clip = [](int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; };
   bool sameChain = asym[i] == asym[j], sameRes = res[i] == res[j], sameEnt = ent[i] == ent[j];
-  int dRes = sameChain ? clip(res[i] - res[j] + rmax, 0, 2 * rmax) : 2 * rmax + 1;
+  int dRes = sameChain ? clip(relResOffset(w, res, i, j) + rmax, 0, 2 * rmax) : 2 * rmax + 1;
   int dTok = sameChain && sameRes ? clip(i - j + rmax, 0, 2 * rmax) : 2 * rmax + 1;
   int dChain = sameEnt ? clip(sym[i] - sym[j] + smax, 0, 2 * smax) : 2 * smax + 1;
   const float* zr = zTrunk + row * C;

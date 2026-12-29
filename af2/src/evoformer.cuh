@@ -175,7 +175,7 @@ __global__ void embedPairK(const float* __restrict__ wLeft, const float* __restr
                            const float* __restrict__ prevPair, const float* __restrict__ lnScale, const float* __restrict__ lnOffset,
                            const int* __restrict__ ri, const int* __restrict__ asym, const int* __restrict__ entity, const int* __restrict__ sym,
                            const float* __restrict__ wRel, const float* __restrict__ bRel,
-                           float* __restrict__ pair, int L, bool chainRows) {
+                           float* __restrict__ pair, int L, bool chainRows, const int* __restrict__ cyc = nullptr) {
   size_t ij = (size_t)blockIdx.x * (blockDim.x / 32) + threadIdx.x / 32;
   int lane = threadIdx.x & 31;
   if (ij >= (size_t)L * L) return;
@@ -192,6 +192,12 @@ __global__ void embedPairK(const float* __restrict__ wLeft, const float* __restr
     if (d2 > lower && d2 < upper) dgBin = b;
   }
   int off = ri[i] - ri[j];
+  // a head-to-tail cyclic chain (cyc: the featuriser's cyclic_period, null without one): ColabDesign's add_cyclic_offset,
+  // written as colabfold-jax af2.features.cyclic_offset writes it - d - p * round(d / p), round half to even, p of j
+  if (cyc && asym[i] == asym[j] && cyc[j] > 0) {
+    const float p = (float)cyc[j];
+    off = (int)((float)off - p * rintf(__fdiv_rn((float)off, p)));
+  }
   int clipped = min(max(off + 32, 0), 64);
   // relpos, _relative_encoding's 73 features: across chains the multimer's own row (65); a monomer's projection has
   // only the 65 residue-offset rows (the rest zero, af2_weights.h), so there a cross-chain pair takes the end of the
@@ -276,7 +282,7 @@ inline void embed(Trunk& t, int pass, const float* prevMsaRow, const float* prev
     prevPair ? prevPair : t.pair, P(E + "prev_pair_norm/scale", -1), P(E + "prev_pair_norm/offset", -1),
     Idev("residue_index"), Idev("asym_id"), Idev("entity_id"), Idev("sym_id"),
     P(E + "~_relative_encoding/position_activations/weights", -1), P(E + "~_relative_encoding/position_activations/bias", -1),
-    t.pair, L, M.flag("meta/multimer")));
+    t.pair, L, M.flag("meta/multimer"), M.has("cyclic_period") ? Idev("cyclic_period") : nullptr));
   // the extra MSA's activations
   size_t erows = (size_t)t.E * L;
   auto ones = [](const float* h, size_t n) { for (size_t i = 0; i < n; ++i) if (h[i] != 1.f) return false; return true; };

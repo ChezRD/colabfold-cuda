@@ -129,7 +129,8 @@ __global__ void chaiStructurePairK(const float* __restrict__ trunkPair, int Czt,
                                    const int* __restrict__ entityRank, const int* __restrict__ symRank,
                                    const float* __restrict__ Wp, const float* __restrict__ bias,
                                    const float* __restrict__ bonds, const float* __restrict__ Wb,
-                                   float* __restrict__ out, int n, int Cz, size_t p0, size_t r) {
+                                   float* __restrict__ out, int n, int Cz, size_t p0, size_t r,
+                                   const float* __restrict__ cyclicPeriod = nullptr) {
   size_t t = (size_t)blockIdx.x * blockDim.x + threadIdx.x;
   int width = Czt + Cz;
   auto clip = [](int v, int lo, int hi) { return v < lo ? lo : (v > hi ? hi : v); };
@@ -146,7 +147,9 @@ __global__ void chaiStructurePairK(const float* __restrict__ trunkPair, int Czt,
     int ai = __ldg(asymId + i), aj = __ldg(asymId + j);
     int ri = __ldg(residueIndex + i), rj = __ldg(residueIndex + j);
     bool sameChain = ai == aj;
-    int rss = sameChain ? clip(ri - rj + 33, 0, 65) : 66;
+    int dRes = ri - rj;
+    if (sameChain && cyclicPeriod) dRes = wrapBoltz2Cyclic(dRes, cyclicPeriod[j]);     // (a cyclic chain's ring)
+    int rss = sameChain ? clip(dRes + 33, 0, 65) : 66;
     int rts = sameChain && ri == rj ? clip(__ldg(tokenIndex + i) - __ldg(tokenIndex + j) + 32, 0, 65) : 66;
     int relEntity = __ldg(entityRank + i) - __ldg(entityRank + j);
     int rchain = relEntity != 0 ? 5 : clip(__ldg(symRank + i) - __ldg(symRank + j) + 2, 0, 4);
@@ -177,7 +180,9 @@ __global__ void chaiStructurePairK(const float* __restrict__ trunkPair, int Czt,
   c -= Czt;
   int i = (int)(ij / n), j = (int)(ij % n);
   bool sameChain = asymId[i] == asymId[j];
-  int rss = sameChain ? clip(residueIndex[i] - residueIndex[j] + 33, 0, 65) : 66;
+  int dRes = residueIndex[i] - residueIndex[j];
+  if (sameChain && cyclicPeriod) dRes = wrapBoltz2Cyclic(dRes, cyclicPeriod[j]);
+  int rss = sameChain ? clip(dRes + 33, 0, 65) : 66;
   int rts = sameChain && residueIndex[i] == residueIndex[j] ? clip(tokenIndex[i] - tokenIndex[j] + 32, 0, 65) : 66;
   int relEntity = entityRank[i] - entityRank[j];
   int rchain = relEntity != 0 ? 5 : clip(symRank[i] - symRank[j] + 2, 0, 4);
@@ -258,7 +263,7 @@ inline Conditioning diffusionConditioning(const float* trunkSingle, const float*
     const size_t pBeg = sh::DLO >= 0 ? (size_t)sh::DLO * n : 0, pEnd = sh::DLO >= 0 ? pBeg + (size_t)sh::DROWS * n : pairs;
     if (sh::DLO >= 0 && !rows16) { fprintf(stderr, "a sharded pair's conditioning is streamed off its bf16 rows\n"); lfExit(1); }
     const size_t hostBase = sh::DLO >= 0 ? pBeg : 0;   // (a sharded rank parks its own rows alone, from its first)
-  const float* cyclicPeriod = boltz2CyclicPeriod();
+  const float* cyclicPeriod = tokenCyclicPeriod();
     for (size_t p0 = pBeg; p0 < pEnd; p0 += per) {
       size_t r = std::min(per, pEnd - p0);
       if (rows16) {
@@ -280,7 +285,7 @@ inline Conditioning diffusionConditioning(const float* trunkSingle, const float*
         chaiStructurePairK<<<blocks(((Czt & 3) == 0 && (Cz & 3) == 0) ? (r * (width >> 2)) : (r * width)), 256, 0, STREAM>>>(trunkPair, Czt, Idev("batch.features.residueIndex"),
           Idev("batch.features.tokenIndex"), Idev("batch.features.asymId"), denseRank("batch.features.entityId"),
           denseRank("batch.features.symId"), W(P + ".structurePairWeights"), W(P + ".structurePairBias"),
-          M.has("batch.declaredBondMatrix") ? Fdev("batch.declaredBondMatrix") : nullptr, W(P + ".structureBondWeights"), f2, n, Cz, p0, r);
+          M.has("batch.declaredBondMatrix") ? Fdev("batch.declaredBondMatrix") : nullptr, W(P + ".structureBondWeights"), f2, n, Cz, p0, r, cyclicPeriod);
         // ...and a job's pocket and contact constraints, through the structure half's restraint rows 149..162
         ConstraintTable ct = chai1ConstraintTable("chai.structure", P + ".structurePairWeights", 149, Cz);
         if (ct.table != nullptr)
