@@ -47,6 +47,7 @@ inline FILE* processErr() { return stderr; }
 #define stderr (::lfio::log ? ::lfio::log : ::lfio::processErr())
 #define printf(...) std::fprintf(stdout, __VA_ARGS__)
 #include "../../cpp/featurise/af2_seed.h"
+#include "../../cpp/featurise/run_flags.h"   // (every numeric flag read strictly)
 #include "../../cpp/featurise/standalone_api.h"
 #include <sys/stat.h>
 #include <unistd.h>
@@ -1063,12 +1064,12 @@ static int foldMain(int argc, char** argv) {
     else if (!strcmp(argv[i], "--save-distogram")) saveDistogram = true;
     else if (!strcmp(argv[i], "--embeddings-only")) saveEmbeddings = embeddingsOnly = true;
     else if (!strncmp(argv[i], "--out=", 6)) out = argv[i] + 6;
-    else if (!strncmp(argv[i], "--recycles=", 11)) recycles = atoi(argv[i] + 11);
+    else if (!strncmp(argv[i], "--recycles=", 11)) { if (!lf::intFlag("--recycles", argv[i] + 11, recycles)) return 1; }
     else if (!strcmp(argv[i], "--use-dropout")) dropout.enabled = true;
     else if (!strncmp(argv[i], "--seed=", 7)) { if (!dropout.setSeed(argv[i] + 7)) return 1; }
     else if (!strcmp(argv[i], "--profile")) profile = true;
     else if (!strcmp(argv[i], "--f32")) {}   // (above)
-    else if (!strncmp(argv[i], "--tolerance=", 12)) TOLERANCE = atof(argv[i] + 12);
+    else if (!strncmp(argv[i], "--tolerance=", 12)) { if (!lf::numberFlag("--tolerance", argv[i] + 12, TOLERANCE)) return 1; }
     else if (!strncmp(argv[i], "--frames=", 9)) FRAMES_DIR = argv[i] + 9;
     else if (!strcmp(argv[i], "--raw-confidences")) RAW_CONFIDENCES = true;
     else if (!strcmp(argv[i], "--relax")) RELAX = true;
@@ -1146,8 +1147,8 @@ static int foldMain(int argc, char** argv) {
       std::string jobOut = "fold.pdb"; int jobRecycles = recycles; TOLERANCE = tolerance0; RAW_CONFIDENCES = raw0; RELAX = relax0; saveDistogram = distogram0; FRAMES_DIR.clear();
       for (auto& f : flags) {
         if (!f.compare(0, 6, "--out=")) jobOut = f.substr(6);
-        else if (!f.compare(0, 11, "--recycles=")) jobRecycles = atoi(f.c_str() + 11);
-        else if (!f.compare(0, 12, "--tolerance=")) TOLERANCE = atof(f.c_str() + 12);
+        else if (!f.compare(0, 11, "--recycles=")) { if (!lf::intFlag("--recycles", f.c_str() + 11, jobRecycles)) return 1; }
+        else if (!f.compare(0, 12, "--tolerance=")) { if (!lf::numberFlag("--tolerance", f.c_str() + 12, TOLERANCE)) return 1; }
         else if (!f.compare(0, 9, "--frames=")) FRAMES_DIR = f.substr(9);
         else if (f == "--use-dropout") jobDropout.enabled = true;
         else if (!f.compare(0, 7, "--seed=")) { if (!jobDropout.setSeed(f.c_str() + 7)) return 1; }

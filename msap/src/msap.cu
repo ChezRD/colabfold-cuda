@@ -18,6 +18,7 @@
 // The fast path (f16 activations into tensor-core GEMMs with f32 accumulation, the pair bf16 - "FAST" below; --fast is
 // accepted, as every port takes it) is the default: 3.2e-3 from the float32 reference on 5CAJ's contacts, where the reference's own bfloat16 is 5.3e-3 from it
 // (1B70). --f32 runs every activation float32 - every stage within 2.6e-6 - the arm the oracle checks the port with.
+#include "../../cpp/featurise/run_flags.h"   // (every numeric flag read strictly)
 #include "../../ef2/src/shim.cuh"   // (trunk.cuh's streamed z_init reads it; unused here)
 #include "../../ef2/src/msa.cuh"
 #include <chrono>
@@ -799,7 +800,7 @@ int main(int argc, char** argv) {
     else if (!strncmp(argv[i], "--oracle=", 9)) oracle = argv[i] + 9;
     else if (!strncmp(argv[i], "--a3m=", 6)) a3m = argv[i] + 6;
     else if (!strncmp(argv[i], "--out=", 6)) out = argv[i] + 6;
-    else if (!strncmp(argv[i], "--depth=", 8)) maxDepth = atoi(argv[i] + 8);
+    else if (!strncmp(argv[i], "--depth=", 8)) { if (!lf::intFlag("--depth", argv[i] + 8, maxDepth)) return 1; }
     else if (!strncmp(argv[i], "--chain-breaks=", 15)) breaksArg = argv[i] + 15;
     else if (!strcmp(argv[i], "--embeddings")) embeddings = true;
     else if (!strcmp(argv[i], "--contacts-only")) contactsOnly = true;
@@ -811,7 +812,7 @@ int main(int argc, char** argv) {
     else if (!strcmp(argv[i], "--jacobian")) jacobian = "ARNDCEQGHILKMFPSTWYV", jacobianAll = true;
     else if (!strncmp(argv[i], "--jacobian=", 11)) jacobian = argv[i] + 11;
     else if (!strcmp(argv[i], "--jacobian-full")) jacobianFull = true;
-    else if (!strncmp(argv[i], "--batch=", 8)) batchArg = atoi(argv[i] + 8);
+    else if (!strncmp(argv[i], "--batch=", 8)) { if (!lf::intFlag("--batch", argv[i] + 8, batchArg)) return 1; }
     else if (!strcmp(argv[i], "--f32")) FAST = false;   // (the float32 reference path, for --check; processSettings
                                                         //  turns --exact into --f32 and drops --fast)
     else if (!strcmp(argv[i], "--check")) checking = true;
@@ -871,7 +872,7 @@ int main(int argc, char** argv) {
   } else {
     Alignment al = readA3m(a3m);
     breaks = al.chainBreaks;
-    if (!breaksArg.empty()) { breaks.clear(); for (const char* p = breaksArg.c_str(); *p;) { breaks.push_back((int)strtol(p, (char**)&p, 10)); if (*p == ',') ++p; else break; } }
+    if (!breaksArg.empty() && !lf::intListFlag("--chain-breaks", breaksArg.c_str(), breaks)) return 1;
     L = (int)al.rows[0].size();
     std::vector<int> kept = filterRows(al.rows, cov, qid);
     std::vector<int> rows = greedyRows(al.rows, kept, maxDepth);

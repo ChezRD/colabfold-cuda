@@ -956,7 +956,7 @@ int foldMain(int argc, char** argv) {
       o.seed = (int)seed;
     }
     else if (!f.compare(0, 6, "--out=")) o.out = value("out");
-    else if (!f.compare(0, 10, "--designs=")) o.designs = atoi(f.c_str() + 10);
+    else if (!f.compare(0, 10, "--designs=")) { if (!lf::intFlag("--designs", f.c_str() + 10, o.designs)) return 1; }
     else if (f == "--f32") {}   // (above)
     else if (!f.compare(0, 14, "--dump-sample=")) o.dumpSample = f.substr(14);
     else if (!f.compare(0, 10, "--metrics=")) o.metrics = f.substr(10);
