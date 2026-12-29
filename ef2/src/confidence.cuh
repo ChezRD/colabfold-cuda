@@ -622,11 +622,31 @@ inline std::string confidenceStem(const std::string& pdb) {
   return pdb.size() > 4 && (pdb.substr(pdb.size() - 4) == ".pdb" || cifPath(pdb))
            ? pdb.substr(0, pdb.size() - 4) : pdb;
 }
-inline void writeConfidences(const std::string& pdb, int T, const Confidence& conf, const std::vector<float>& contacts = {}) {
+// 🔴 token_res_ids ARE THE STRUCTURE'S RESIDUE NUMBERS, read off pdb.template (each atom's slot in its x and y) as
+// writeStructure reads them: `residue_index` is the MODEL's position, which a job's residueNumbering does not touch - so
+// a job numbered from 101 wrote its PDB from 101 and its confidences from 1, and the two files disagreed about every
+// token (reported in sokrypton/localfold #28, #29, where it was patched over in Python).
+inline std::vector<int> structureResidueIds(const std::string& dir, int T, int A) {
+  std::ifstream in(dir + "/pdb.template");
+  if (!in) throw std::runtime_error("Missing " + dir + "/pdb.template");
+  std::vector<float> slots;
+  auto atoms = pdbAtoms(in, &slots);
+  std::vector<int> a2t(A), ids(T, INT32_MIN);
+  CK(cudaMemcpy(a2t.data(), Idev("atom_to_token"), (size_t)A * sizeof(int), cudaMemcpyDeviceToHost));
+  for (size_t i = 0; i < atoms.size(); ++i) {
+    const size_t slot = (size_t)std::lround(slots[i * 3]) * 1000 + (size_t)std::lround(slots[i * 3 + 1]);
+    const int token = a2t.at(slot);
+    if (ids.at(token) == INT32_MIN) ids[token] = atoms[i].seq;
+  }
+  for (int t = 0; t < T; ++t)
+    if (ids[t] == INT32_MIN) throw std::runtime_error("token " + std::to_string(t) + " has no atom in pdb.template");
+  return ids;
+}
+inline void writeConfidences(const std::string& pdb, int T, const Confidence& conf, const std::vector<int>& res,
+                             const std::vector<float>& contacts = {}) {
   const std::string stem = confidenceStem(pdb);
-  std::vector<int> asym(T), res(T);
+  std::vector<int> asym(T);
   CK(cudaMemcpy(asym.data(), Idev("asym_id"), T * 4, cudaMemcpyDeviceToHost));
-  CK(cudaMemcpy(res.data(), Idev("residue_index"), T * 4, cudaMemcpyDeviceToHost));
   auto chainId = [](int a) { return chainLabel(a); };   // (the job's own ids: structure.h)
   bool chains = false; for (int t = 1; t < T; ++t) chains |= asym[t] != asym[0];
   int first = *std::min_element(asym.begin(), asym.end());     // (EF2 counts chains and residues from 0;
@@ -642,7 +662,7 @@ inline void writeConfidences(const std::string& pdb, int T, const Confidence& co
   fprintf(f, "],\n \"token_chain_ids\": [");
   for (int i = 0; i < T; ++i) fprintf(f, "%s\"%s\"", i ? ", " : "", chainId(asym[i] - first + 1).c_str());
   fprintf(f, "],\n \"token_res_ids\": [");
-  for (int i = 0; i < T; ++i) fprintf(f, "%s%d", i ? ", " : "", res[i] + 1);
+  for (int i = 0; i < T; ++i) fprintf(f, "%s%d", i ? ", " : "", res.at(i));
   fprintf(f, "]}\n");
   closeOut(f, stem + "_confidences.json");
   // 🔴 THE CHAIN-LEVEL FIELDS, AS ALPHAFOLD 3 DEFINES THEM (cpp/featurise/ptm.h, every port's): chain_pair_iptm off

@@ -690,7 +690,8 @@ static int foldInput(const Opts& o, bool warm, size_t residentLimit = 0) {
     if (mg::RANK == 0) {
       std::string nm = confidenceStem(out) + "_sample" + std::to_string(k) + out.substr(confidenceStem(out).size());
       std::vector<float> bk(A); for (int a = 0; a < A; ++a) bk[a] = 100.f * c.plddtAtom[a];
-      try { writeStructure(o.dir, nm, k ? moreCoords[k - 1] : coords, bk, T); writeConfidences(nm, T, c, contacts); }
+      try { writeStructure(o.dir, nm, k ? moreCoords[k - 1] : coords, bk, T);
+            writeConfidences(nm, T, c, structureResidueIds(o.dir, T, A), contacts); }
       catch (const std::exception& e) { lfFailJob(std::string("Error: ") + e.what()); }
     }
     if (k == 0 || rankScore(c) > rankScore(conf)) { conf = std::move(c); best = k; }
@@ -727,7 +728,7 @@ static int foldInput(const Opts& o, bool warm, size_t residentLimit = 0) {
   say("mean pLDDT %.2f  pTM %.4f", 100 * conf.meanPlddt, conf.ptm);
   if (chains) say("  ipTM %.4f", conf.iptm);
   say("\n");
-  try { if (!warm) { writeStructure(o.dir, out, coords, bf, T); writeConfidences(out, T, conf, contacts); } }   // (a structure it cannot write: named, and the job ends - #6)
+  try { if (!warm) { writeStructure(o.dir, out, coords, bf, T); writeConfidences(out, T, conf, structureResidueIds(o.dir, T, A), contacts); } }   // (a structure it cannot write: named, and the job ends - #6)
   catch (const std::exception& e) { lfFailJob(std::string("Error: ") + e.what()); }
   say("-> %s\n", out.c_str());
   // everything given back, so a warm-up leaves the real fold the card it had
