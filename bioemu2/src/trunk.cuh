@@ -143,7 +143,7 @@ __global__ void zInitTermsK(float* z, const float* rows, const float* cols, cons
   const int rmax = 32, smax = 2;
   auto clip = [](int val, int lo, int hi) { return val < lo ? lo : val > hi ? hi : val; };
   bool sameChain = asym[i] == asym[j], sameRes = res[i] == res[j], sameEnt = ent[i] == ent[j];
-  int dRes = sameChain ? clip(relResOffset(relW, res, i, j) + rmax, 0, 2 * rmax) : 2 * rmax + 1;
+  int dRes = sameChain ? clip(res[i] - res[j] + rmax, 0, 2 * rmax) : 2 * rmax + 1;
   int dTok = sameChain && sameRes ? clip(i - j + rmax, 0, 2 * rmax) : 2 * rmax + 1;
   int dChain = sameEnt ? clip(sym[i] - sym[j] + smax, 0, 2 * smax) : 2 * smax + 1;
   v += relW.pos[(size_t)dRes * C + c] + relW.tok[(size_t)dTok * C + c] + (sameEnt ? relW.ent[c] : 0.f)

@@ -1321,19 +1321,10 @@ inline void transition(const float* x, float* out, size_t rows, int C, const std
 
 // ---------------------------------------------------------------- the relative position encoding
 // FusedRelativePositionEncoder over the token index (arange), into `out` (+= when add)
-// (cyc: each token's cyclic chain period, the featuriser's cyclic_period - null for a job with no cyclic chain)
-struct RelTables { const float *pos, *tok, *ent, *chain; const int* cyc = nullptr; };
+struct RelTables { const float *pos, *tok, *ent, *chain; };
 inline RelTables relTables(const std::string& p) {
   return {P(p + "embed_rel_pos/weight"), P(p + "embed_rel_token/weight"), P(p + "embed_same_entity/weight"),
-          P(p + "embed_rel_chain/weight"), M.has("cyclic_period") ? Idev("cyclic_period") : nullptr};
-}
-// the residue offset of tokens i and j, a head-to-tail cyclic chain's wrapped at its period (colabfold-jax bioemu2._relpos:
-// d - p * round(d / p) in float32, round half to even, p of token j)
-__device__ __forceinline__ int relResOffset(const RelTables& w, const int* res, int i, int j) {
-  int d = res[i] - res[j];
-  const int p = w.cyc ? w.cyc[j] : 0;
-  if (p <= 0) return d;
-  return (int)((float)d - (float)p * rintf(__fdiv_rn((float)d, (float)p)));
+          P(p + "embed_rel_chain/weight")};
 }
 __global__ void relPosK(RelTables w, const int* __restrict__ asym, const int* __restrict__ ent,
                         const int* __restrict__ res, const int* __restrict__ sym, float* __restrict__ out,
@@ -1347,7 +1338,7 @@ __global__ void relPosK(RelTables w, const int* __restrict__ asym, const int* __
     if (t >= n4) return;
     int col4 = (int)(t % c4); size_t ij = t / c4; int i = (int)(ij / T), j = (int)(ij % T);
     bool sameChain = asym[i] == asym[j], sameRes = res[i] == res[j], sameEnt = ent[i] == ent[j];
-    int dRes = sameChain ? clip(relResOffset(w, res, i, j) + rmax, 0, 2 * rmax) : 2 * rmax + 1;
+    int dRes = sameChain ? clip(res[i] - res[j] + rmax, 0, 2 * rmax) : 2 * rmax + 1;
     int dTok = sameChain && sameRes ? clip(i - j + rmax, 0, 2 * rmax) : 2 * rmax + 1;
     int dChain = sameEnt ? clip(sym[i] - sym[j] + smax, 0, 2 * smax) : 2 * smax + 1;
     float4 pv = __ldg(reinterpret_cast<const float4*>(w.pos) + (size_t)dRes * c4 + col4);
@@ -1364,7 +1355,7 @@ __global__ void relPosK(RelTables w, const int* __restrict__ asym, const int* __
   if (t >= (size_t)T * T * C) return;
   int c = (int)(t % C); size_t ij = t / C; int i = (int)(ij / T), j = (int)(ij % T);
   bool sameChain = asym[i] == asym[j], sameRes = res[i] == res[j], sameEnt = ent[i] == ent[j];
-  int dRes = sameChain ? clip(relResOffset(w, res, i, j) + rmax, 0, 2 * rmax) : 2 * rmax + 1;
+  int dRes = sameChain ? clip(res[i] - res[j] + rmax, 0, 2 * rmax) : 2 * rmax + 1;
   int dTok = sameChain && sameRes ? clip(i - j + rmax, 0, 2 * rmax) : 2 * rmax + 1;
   int dChain = sameEnt ? clip(sym[i] - sym[j] + smax, 0, 2 * smax) : 2 * smax + 1;
   float v = w.pos[(size_t)dRes * C + c] + w.tok[(size_t)dTok * C + c] + (sameEnt ? w.ent[c] : 0.f)
